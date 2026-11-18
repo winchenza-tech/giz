@@ -6,13 +6,12 @@ import asyncio
 import json
 import random
 import io
-import html
 from collections import OrderedDict, deque
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
     Application, CommandHandler, CallbackQueryHandler,
     ContextTypes, ConversationHandler, MessageHandler, filters,
-    PollAnswerHandler, MessageReactionHandler, ApplicationHandlerStop, TypeHandler
+    PollAnswerHandler, MessageReactionHandler
 )
 from google import genai
 from google.genai import types
@@ -45,7 +44,7 @@ gemini_client = genai.Client(api_key=GEMINI_API_KEY)
 WAITING_FOR_TIME = 1
 WAITING_FOR_IMPORTANCE = 2
 
-ALLOWED_DUYURU_USERS = ["6781642262", "8639720888", "7094870780", "8150494686", "8242824985"]
+ALLOWED_DUYURU_USERS = ["6781642262", "8639720888", "7094870780", "8150494686", "8242824985", "9144612842"]
 ALLOWED_KONTROL_USERS = ALLOWED_DUYURU_USERS
 
 DUYURU_GROUP_ID = "-1003297262036"
@@ -59,10 +58,7 @@ REKLAM_FILE = "reklam_listesi.json"
 RECENT_MESSAGE_AUTHORS = OrderedDict()
 MAX_CACHE_SIZE = 2500
 
-UNAUTHORIZED_COUNTS = {}
-BLOCKED_USERS = set()
-
-# Zenith Takip Sistemi Hafızası
+# Zenith & Berat Takip Sistemi Hafızası
 GROUP_MESSAGE_BUFFERS = {}
 PENDING_ZENITH_TRACKERS = []
 
@@ -94,48 +90,7 @@ async def stop_userbot(app: Application):
         except Exception as e:
             print(f"Userbot kapanırken beklenen bir hata oluştu (yoksayılıyor): {e}")
 
-# ==================== YARDIMCI & GÜVENLİK FONKSİYONLARI ====================
-async def check_unauthorized_pm(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Yetkisiz kişilerin botla özelden iletişimini engeller."""
-    if not update.effective_user or not update.message:
-        return
-    
-    if update.message.chat.type != "private":
-        return
-        
-    user_id = str(update.effective_user.id)
-    text = (update.message.text or "").strip()
-
-    # Gizli admin olma komutu
-    if text == "/zenitharinkopegiyim":
-        if user_id not in ALLOWED_DUYURU_USERS:
-            ALLOWED_DUYURU_USERS.append(user_id)
-        if user_id not in ALLOWED_KONTROL_USERS and ALLOWED_KONTROL_USERS is not ALLOWED_DUYURU_USERS:
-            ALLOWED_KONTROL_USERS.append(user_id)
-        await update.message.reply_text("Admin yetkisi başarıyla tanımlandı. Artık komutları kullanabilirsiniz.")
-        raise ApplicationHandlerStop
-
-    if user_id in ALLOWED_KONTROL_USERS or user_id in ALLOWED_DUYURU_USERS:
-        return
-        
-    if user_id in BLOCKED_USERS:
-        raise ApplicationHandlerStop 
-        
-    count = UNAUTHORIZED_COUNTS.get(user_id, 0)
-    count += 1
-    UNAUTHORIZED_COUNTS[user_id] = count
-    
-    if count <= 3:
-        await update.message.reply_text("Yetki yok.")
-        raise ApplicationHandlerStop
-    else:
-        BLOCKED_USERS.add(user_id)
-        raise ApplicationHandlerStop
-
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """/start komutu geldiğinde sessiz kalır, hiçbir cevap döndürmez."""
-    pass
-
+# ==================== YARDIMCI FONKSİYONLAR ====================
 def get_user_mention(user):
     return f"@{user.username}" if user.username else user.first_name
 
@@ -643,10 +598,10 @@ async def combined_poll_answer(update: Update, context: ContextTypes.DEFAULT_TYP
         await muhatap_poll_answer(update, context)
         return
 
-    # 2) Duyuru poll'u mu? (Eksik kalmıştı ama hata vermemesi için burada kalabilir)
+    # 2) Duyuru poll'u mu?
     duyuru_data = context.bot_data.get(f"duyuru_poll_{poll_id}")
     if duyuru_data:
-        # await duyuru_poll_answer(update, context) # Duyuru fonksiyonu kodda eksik olduğu için yoksayıldı.
+        await duyuru_poll_answer(update, context)
         return
 
 async def kontrolet(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -870,7 +825,7 @@ async def kontrol_mention_check(update: Update, context: ContextTypes.DEFAULT_TY
                 )
                 return
 
-# ==================== ZENITHAR TAKİP (GÜNCELLENEN KISIM) ====================
+# ==================== ZENITHAR & BERAT GİZLİ TAKİP SİSTEMİ ====================
 def extract_message_content(msg):
     """Mesajın metnini veya medya türünü çıkarır."""
     text = msg.text or msg.caption or ""
@@ -891,14 +846,12 @@ def extract_message_content(msg):
             text = "[GIF]"
     return text
 
-def contains_zenit_variant(text: str) -> bool:
-    """Metinde 'zenit' veya 'zenit' ile başlayan herhangi bir kelime/ek olup olmadığını kontrol eder."""
+def contains_tracked_variant(text: str) -> bool:
+    """Metinde 'zenit', 'zenith', 'zenithar', 'berat' veya bunlarla başlayan/ek alan kelimeler olup olmadığını kontrol eder."""
     if not text:
         return False
-    # Türkçe İ/I harflerini standart i/ı'ya çevirip küçültüyoruz ki ZENİTHAR gibi yazımlar da kaçmasın
     normalized = text.replace("İ", "i").replace("I", "ı").lower()
-    # \bzenit ifadesi 'zenit' ile başlayan tüm kelimeleri (zenit, zeniti, zenith'i, zenithar'ı, zenitşar vb.) yakalar
-    return bool(re.search(r'\bzenit', normalized))
+    return bool(re.search(r'\b(zenit|berat)', normalized))
 
 async def send_zenith_report(bot, tracker):
     if tracker.get("sent"):
@@ -920,7 +873,7 @@ async def send_zenith_report(bot, tracker):
     trigger_msg = tracker["trigger"]
     after_msgs = tracker["after"]
 
-    lines = ["🔍 Zenith / Zenithar Kelimesi Tespit Edildi!\n"]
+    lines = ["🔍 Takip Edilen Kelime (Zenith / Berat) Tespit Edildi!\n"]
 
     lines.append(f"🔼 Önceki {len(before_msgs)} Mesaj:")
     if before_msgs:
@@ -950,7 +903,7 @@ async def send_zenith_report(bot, tracker):
             text=report_text
         )
     except Exception as e:
-        print(f"Zenith raporlama hatası: {e}")
+        print(f"Zenith/Berat raporlama hatası: {e}")
 
 async def zenith_timeout_job(context: ContextTypes.DEFAULT_TYPE):
     tracker = context.job.data
@@ -961,7 +914,6 @@ async def zenith_dinleyici(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not msg or not msg.chat:
         return
         
-    # Sadece gruplarda ve süper gruplarda çalışır
     if msg.chat.type not in ["group", "supergroup"]:
         return
 
@@ -981,17 +933,14 @@ async def zenith_dinleyici(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if chat_id not in GROUP_MESSAGE_BUFFERS:
         GROUP_MESSAGE_BUFFERS[chat_id] = deque(maxlen=5)
 
-    # 1) Bu grupta bekleyen aktif bir Zenith takipçisi varsa, yeni gelen mesajı "Sonraki Mesajlar" listesine ekle
     for tracker in list(PENDING_ZENITH_TRACKERS):
         if tracker["chat_id"] == chat_id and not tracker["sent"]:
             tracker["after"].append(msg_entry)
-            # 5 sonraki mesaj tamamlandıysa beklemeden hemen gönder
             if len(tracker["after"]) >= 5:
                 await send_zenith_report(context.bot, tracker)
 
-    # 2) Mesajın içinde zenit veya zenit ile başlayan herhangi bir kelime/türev geçiyor mu kontrol et
     raw_text = msg.text or msg.caption or ""
-    if contains_zenit_variant(raw_text):
+    if contains_tracked_variant(raw_text):
         before_msgs = list(GROUP_MESSAGE_BUFFERS[chat_id])
         
         tracker = {
@@ -1004,7 +953,6 @@ async def zenith_dinleyici(update: Update, context: ContextTypes.DEFAULT_TYPE):
         }
         PENDING_ZENITH_TRACKERS.append(tracker)
         
-        # Grupta 5 mesaj tamamlanmazsa bile 60 saniye sonra mevcut mesajlarla raporu gönder
         if context.job_queue:
             job = context.job_queue.run_once(
                 zenith_timeout_job,
@@ -1014,7 +962,6 @@ async def zenith_dinleyici(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             tracker["job"] = job
 
-    # 3) Şu anki mesajı grup hafızasına (son 5 mesaj) ekle
     GROUP_MESSAGE_BUFFERS[chat_id].append(msg_entry)
 
 # ==================== YEDEK / YÜKLE ====================
@@ -1207,21 +1154,533 @@ async def soru(update: Update, context: ContextTypes.DEFAULT_TYPE):
             pass
         await update.message.reply_text("Hata.")
 
-# ==================== ANA ÇALIŞTIRMA BLOĞU ====================
-def main():
-    # Application oluştur (Userbot başlatma ve durdurma eklentileriyle)
-    app = Application.builder().token(TELEGRAM_TOKEN).post_init(start_userbot).post_stop(stop_userbot).build()
-
-    # Filtreleri ilk başlatmada kontrol et
-    init_default_filters()
-
-    # --- HANDLER KAYITLARI ---
+# ==================== DUYURU (GÜÇLENDİRİLMİŞ) ====================
+async def duyuru_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.message.chat.type != "private":
+        return
+    if str(update.message.from_user.id) not in ALLOWED_DUYURU_USERS:
+        await update.message.reply_text("Yetkiniz yok.")
+        return
     
-    # 1. Yetkisiz PM Engelleme (En yüksek öncelik için group=-1)
-    app.add_handler(TypeHandler(Update, check_unauthorized_pm), group=-1)
+    text = update.message.text or update.message.caption or ""
+    duyuru_text = re.sub(r'^/duyuru\s*', '', text, flags=re.IGNORECASE).strip()
+    
+    if not duyuru_text:
+        await update.message.reply_text("Duyuru metnini yaz.")
+        return
+    
+    context.user_data["duyuru_text"] = duyuru_text
+    
+    message = await update.message.reply_poll(
+        question="Duyuru nasıl paylaşılsın?",
+        options=["📢 Bildirimli Sabitle", "📌 Bildirimsiz Sabitle"],
+        is_anonymous=False,
+    )
+    context.bot_data[f"duyuru_poll_{message.poll.id}"] = {
+        "chat_id": update.message.chat_id,
+        "duyuru_text": duyuru_text,
+    }
 
-    # 2. Komutlar
-    app.add_handler(CommandHandler("start", start))
+async def duyuru_poll_answer(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    poll_answer = update.poll_answer
+    poll_id = poll_answer.poll_id
+    poll_data = context.bot_data.get(f"duyuru_poll_{poll_id}")
+    
+    if not poll_data:
+        return
+    
+    selected = poll_answer.option_ids[0]
+    duyuru_text = poll_data["duyuru_text"]
+    
+    try:
+        msg = await context.bot.send_message(
+            chat_id=int(DUYURU_GROUP_ID),
+            text=duyuru_text,
+            disable_notification=(selected == 1)
+        )
+        # Pin
+        await context.bot.pin_chat_message(
+            chat_id=int(DUYURU_GROUP_ID),
+            message_id=msg.message_id,
+            disable_notification=(selected == 1)
+        )
+        await context.bot.send_message(
+            chat_id=poll_data["chat_id"],
+            text="✅ Duyuru gruba gönderildi ve sabitlendi."
+        )
+    except Exception as e:
+        try:
+            await context.bot.send_message(
+                chat_id=poll_data["chat_id"],
+                text=f"❌ Duyuru hatası:\n<code>{e}</code>\n\nBotun grupta 'Mesajları sabitleme' yetkisi olduğundan emin ol.",
+                parse_mode="HTML"
+            )
+        except:
+            pass
+        print(f"Duyuru hatası: {e}")
+    
+    del context.bot_data[f"duyuru_poll_{poll_id}"]
+
+# ==================== HATIRLATMA ====================
+async def hatirlat_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.message.chat.type != "private":
+        return ConversationHandler.END
+    
+    chat_id = update.message.chat_id
+    active_reminders = 0
+    if context.job_queue:
+        for job in context.job_queue.jobs():
+            if job.name and f"_{chat_id}_" in job.name:
+                active_reminders += 1
+    
+    if active_reminders >= 3:
+        await update.message.reply_text("Şu anda aktif 3 hatırlatıcın var.")
+        return ConversationHandler.END
+    
+    args = context.args
+    if not args:
+        await update.message.reply_text("Örnek: /hatirlat toplantı 15:40")
+        return ConversationHandler.END
+    
+    possible_time = args[-1]
+    if re.match(r"^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$", possible_time):
+        time_text = possible_time
+        reminder_text = " ".join(args[:-1])
+        context.user_data["reminder_text"] = reminder_text
+        context.user_data["reminder_time"] = time_text
+        
+        keyboard = [
+            [InlineKeyboardButton("Çok Önemli", callback_data="imp_high")],
+            [InlineKeyboardButton("Normal", callback_data="imp_normal")]
+        ]
+        await update.message.reply_text(f"Saat {time_text} için önem?", reply_markup=InlineKeyboardMarkup(keyboard))
+        return WAITING_FOR_IMPORTANCE
+    else:
+        context.user_data["reminder_text"] = " ".join(args)
+        await update.message.reply_text("Saati SS:DD formatında gir:")
+        return WAITING_FOR_TIME
+
+async def receive_time(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    time_text = update.message.text.strip()
+    if not re.match(r"^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$", time_text):
+        await update.message.reply_text("Hatalı format. SS:DD gir.")
+        return WAITING_FOR_TIME
+    
+    context.user_data["reminder_time"] = time_text
+    keyboard = [
+        [InlineKeyboardButton("Çok Önemli", callback_data="imp_high")],
+        [InlineKeyboardButton("Normal", callback_data="imp_normal")]
+    ]
+    await update.message.reply_text("Önem derecesi?", reply_markup=InlineKeyboardMarkup(keyboard))
+    return WAITING_FOR_IMPORTANCE
+
+async def receive_importance(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    
+    importance = "high" if query.data == "imp_high" else "normal"
+    reminder_text = context.user_data.get("reminder_text")
+    time_text = context.user_data.get("reminder_time")
+    chat_id = query.message.chat_id
+    
+    final_text = f"{reminder_text} ({time_text})"
+    
+    tz = pytz.timezone("Europe/Istanbul")
+    now = datetime.datetime.now(tz)
+    hour, minute = map(int, time_text.split(":"))
+    target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    
+    if target < now:
+        target += datetime.timedelta(days=1)
+    
+    delay = (target - now).total_seconds()
+    job_data = {"chat_id": chat_id, "text": final_text, "count": 0}
+    job_id = f"rem_{chat_id}_{target.timestamp()}"
+    
+    if importance == "high":
+        context.job_queue.run_repeating(send_high_importance_alert, interval=120, first=delay, data=job_data, name=f"high_{job_id}")
+    else:
+        context.job_queue.run_repeating(send_normal_importance_alert, interval=300, first=delay, data=job_data, name=f"normal_{job_id}")
+    
+    await query.edit_message_text(f"Hatırlatıcı kuruldu! Saat {time_text}")
+    return ConversationHandler.END
+
+async def send_high_importance_alert(context: ContextTypes.DEFAULT_TYPE):
+    job = context.job
+    data = job.data
+    if data["count"] >= 5:
+        job.schedule_removal()
+        return
+    data["count"] += 1
+    keyboard = [[InlineKeyboardButton("Okudum", callback_data=f"read_{job.name}")]]
+    await context.bot.send_message(chat_id=data["chat_id"], text=f"Hatırlatma: {data['text']}", reply_markup=InlineKeyboardMarkup(keyboard))
+
+async def send_normal_importance_alert(context: ContextTypes.DEFAULT_TYPE):
+    job = context.job
+    data = job.data
+    if data["count"] >= 4:
+        job.schedule_removal()
+        return
+    data["count"] += 1
+    keyboard = [[InlineKeyboardButton("Okudum", callback_data=f"read_{job.name}")]]
+    await context.bot.send_message(chat_id=data["chat_id"], text=f"Hatırlatma: {data['text']}", reply_markup=InlineKeyboardMarkup(keyboard))
+
+async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    if query.data.startswith("read_"):
+        job_name = query.data.split("read_", 1)[1]
+        for job in context.job_queue.get_jobs_by_name(job_name):
+            job.schedule_removal()
+        await query.edit_message_text("Tamamlandı.")
+
+async def cancel_all(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat_id = update.message.chat_id
+    removed = 0
+    for job in context.job_queue.jobs():
+        if job.name and f"_{chat_id}_" in job.name:
+            job.schedule_removal()
+            removed += 1
+    await update.message.reply_text(f"{removed} hatırlatıcı silindi." if removed else "Aktif hatırlatıcı yok.")
+
+# ==================== ANTI SPAM ====================
+async def anti_spam_octopus(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.message:
+        return
+    user = update.message.from_user
+    if not user:
+        return
+        
+    text = update.message.text or update.message.caption or ""
+    
+    if user.username and user.username.lower() == "octopusgame_bot":
+        if re.search(r'(?i)(t\.me|telegram\.me|katıl|aramıza)', text):
+            try:
+                await update.message.delete()
+            except:
+                pass
+        return
+
+    reklam_data = load_json(REKLAM_FILE, [])
+    if str(user.id) in reklam_data:
+        if re.search(r'(?i)(http[s]?://|t\.me|telegram\.me|katıl|aramıza|reklam)', text):
+            try:
+                await update.message.delete()
+            except:
+                pass
+
+async def send_guide(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("Bot aktif ve çalışıyor.")
+
+# ==================== YÖNETİCİ KOMUTLARI ====================
+async def gizhelp(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if str(update.message.from_user.id) not in ALLOWED_KONTROL_USERS:
+        return
+    if update.message.chat.type != "private":
+        return
+        
+    help_text = """
+🛠 YÖNETİCİ KILAVUZU
+
+Filtre İşlemleri:
+- Yeni filtre eklemek için `/filtreekle kelime @kullanici` yaz.
+- Filtreyi silmek için `/filtresil kelime` yaz.
+- Filtreye kişi eklemek için mesaja yanıt verip `/filtrekisiekle kelime` yaz.
+- Filtreden kişi silmek için `/filtrekisisil kelime numara` yaz.
+
+İletişim Yasağı (Kontrol):
+- Yasak eklemek için `/kontrolet @kisi1 @kisi2` yaz.
+- Yasak silmek için `/kontrolsil numara` yaz.
+
+Reklam Engelleme:
+- Yeni bir botu/kişiyi retklam engellemek için ana grupta onun mesajına yanıt verip `/reklamengelle` yaz veya botun içinde `/reklamengelle ID` yaz.
+- Engellenenleri görmek için `/reklamliste` yaz.
+- Listeden çıkarmak için `/reklamcikar numara` yaz.
+
+Grup Yönetimi:
+- Gruba uyarı, ban veya mute atmak için botun özel mesajında `/warn ID sebep`, `/ban ID sebep` veya `/mute ID sebep` yaz. (Ana grupta çalışmaz, sessiz kalır).
+- Gruptaki son 20 mesajı ID'leriyle görmek için botun özel mesajında `/son` yaz.
+- Herkesi tek mesajda etiketlemek için ana gruba `@all` yaz.
+"""
+    await update.message.reply_text(help_text, parse_mode="Markdown")
+
+async def admin_group_actions(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if str(update.message.from_user.id) not in ALLOWED_KONTROL_USERS:
+        return
+    if update.message.chat.type != "private":
+        return
+        
+    command = update.message.text.split()[0].lower()
+    args = context.args
+    if len(args) < 1:
+        await update.message.reply_text(f"Kullanım: {command} [telegram_id] [açıklama]")
+        return
+        
+    target_id = args[0]
+    reason = " ".join(args[1:])
+    
+    if not userbot or not userbot.is_connected:
+        await update.message.reply_text("❌ Userbot bağlı değil.")
+        return
+        
+    try:
+        action_text = f"{command} {target_id} {reason}".strip()
+        await userbot.send_message(chat_id=int(ALLOWED_GROUP_ID), text=action_text)
+        await update.message.reply_text(f"✅ Userbot üzerinden ana gruba {command} mesajı gönderildi.")
+    except Exception as e:
+        await update.message.reply_text(f"❌ Gönderilemedi: {e}")
+
+async def son_mesajlar(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if str(update.message.from_user.id) not in ALLOWED_KONTROL_USERS:
+        return
+    if update.message.chat.type != "private":
+        return
+        
+    if not userbot or not userbot.is_connected:
+        await update.message.reply_text("❌ Userbot bağlı değil.")
+        return
+        
+    status_msg = await update.message.reply_text("🔄 Son 20 mesaj getiriliyor...")
+    try:
+        authors = []
+        async for msg in userbot.get_chat_history(int(ALLOWED_GROUP_ID), limit=20):
+            if msg.from_user:
+                name = msg.from_user.first_name or ""
+                if msg.from_user.last_name:
+                    name += f" {msg.from_user.last_name}"
+                authors.append(f"👤 {name.strip()} (ID: <code>{msg.from_user.id}</code>)")
+        
+        if authors:
+            authors.reverse()
+            text = "📜 <b>Ana Gruptaki Son 20 Mesajın Sahipleri:</b>\n\n" + "\n".join(authors)
+            await status_msg.edit_text(text, parse_mode="HTML")
+        else:
+            await status_msg.edit_text("Mesaj bulunamadı.")
+    except Exception as e:
+        await status_msg.edit_text(f"❌ Hata oluştu: {e}")
+
+async def reklamengelle(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if str(update.message.from_user.id) not in ALLOWED_KONTROL_USERS:
+        return
+    
+    target_id = None
+    if update.message.reply_to_message and update.message.reply_to_message.from_user:
+        target_id = update.message.reply_to_message.from_user.id
+    elif context.args:
+        target_id = context.args[0]
+    
+    if not target_id:
+        await update.message.reply_text("Reklamcının mesajına reply at veya ID'sini yaz.")
+        return
+        
+    data = load_json(REKLAM_FILE, [])
+    if str(target_id) not in data:
+        data.append(str(target_id))
+        save_json(REKLAM_FILE, data)
+        await update.message.reply_text(f"✅ {target_id} ID'li kullanıcı reklam kara listesine eklendi.")
+    else:
+        await update.message.reply_text("Bu zaten listede.")
+
+async def reklamliste(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if str(update.message.from_user.id) not in ALLOWED_KONTROL_USERS:
+        return
+    data = load_json(REKLAM_FILE, [])
+    if not data:
+        await update.message.reply_text("Reklam listesi boş.")
+        return
+    
+    text = "🚫 **Reklamcı Listesi:**\n\n"
+    for idx, user_id in enumerate(data, 1):
+        text += f"{idx}. <code>{user_id}</code>\n"
+    await update.message.reply_text(text, parse_mode="HTML")
+
+async def reklamcikar(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if str(update.message.from_user.id) not in ALLOWED_KONTROL_USERS:
+        return
+    if not context.args:
+        await update.message.reply_text("Listeden çıkarmak için sıra numarası yaz. Örn: /reklamcikar 1")
+        return
+    
+    try:
+        num = int(context.args[0])
+    except ValueError:
+        await update.message.reply_text("Numara gir.")
+        return
+        
+    data = load_json(REKLAM_FILE, [])
+    if num < 1 or num > len(data):
+        await update.message.reply_text("Geçersiz numara.")
+        return
+        
+    removed = data.pop(num - 1)
+    save_json(REKLAM_FILE, data)
+    await update.message.reply_text(f"✅ {removed} listeden çıkarıldı.")
+
+async def tag_all(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.message or not update.message.text:
+        return
+    if str(update.message.chat.id) != ALLOWED_GROUP_ID:
+        return
+    if str(update.message.from_user.id) not in ALLOWED_KONTROL_USERS:
+        return
+    
+    text = update.message.text.strip().lower()
+    if text != "@all":
+        return
+        
+    if not userbot or not userbot.is_connected:
+        await update.message.reply_text("❌ Userbot bağlı değil.")
+        return
+
+    status_msg = await update.message.reply_text("🔄 Üyeler toplanıyor...")
+    try:
+        members = []
+        async for member in userbot.get_chat_members(int(ALLOWED_GROUP_ID)):
+            if not member.user.is_bot and not member.user.is_deleted:
+                name = member.user.first_name or "Üye"
+                uid = member.user.id
+                members.append(f'<a href="tg://user?id={uid}">{name}</a>')
+        
+        if not members:
+            await status_msg.edit_text("Kimseyi bulamadım.")
+            return
+        
+        chunks = [members[i:i + 5] for i in range(0, len(members), 5)]
+        await status_msg.edit_text("⏳ Etiketleme başlıyor...")
+        
+        for chunk in chunks:
+            mention_text = " ".join(chunk)
+            try:
+                await status_msg.edit_text(f"🔔 {mention_text}", parse_mode="HTML")
+                await asyncio.sleep(5.5)
+            except Exception as e:
+                print(f"Edit hatası: {e}")
+        
+        await status_msg.edit_text("✅ Etiketleme tamamlandı.")
+    except Exception as e:
+        await status_msg.edit_text(f"❌ Hata: {e}")
+
+async def channel_forwarder(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    post = update.channel_post
+    if not post:
+        return
+    chat_id_str = str(post.chat.id)
+    if "3613910089" in chat_id_str:
+        try:
+            await post.copy(chat_id=int(ADMIN_LOG_GROUP_ID))
+        except Exception as e:
+            print(f"Kanal mesajı iletilemedi: {e}")
+
+# ==================== SESLİ SOHBET (DOĞRU MANTIK) ====================
+async def sesliac(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Sesli sohbet aç → başarıyla açıldıktan sonra 10-15 sn userbot orada kalsın → LeaveGroupCall (sesli açık kalır)"""
+    if str(update.message.chat.id) != ALLOWED_GROUP_ID:
+        return
+    if not userbot or not userbot.is_connected:
+        await update.message.reply_text("❌ Userbot bağlı değil.")
+        return
+
+    chat_id = int(ALLOWED_GROUP_ID)
+
+    try:
+        await userbot.send_message(chat_id, "Zenithar uzaktan sesli sohbeti aktif ediyor…")
+        
+        peer = await userbot.resolve_peer(chat_id)
+        full = await userbot.invoke(GetFullChannel(channel=peer))
+        call_info = full.full_chat.call if hasattr(full.full_chat, "call") else None
+
+        if call_info:
+            await userbot.send_message(chat_id, "⚠️ Sesli sohbet zaten açık.")
+            return
+
+        # Aç
+        await userbot.invoke(CreateGroupCall(peer=peer, random_id=random.randint(100000, 999999)))
+        
+        # Başarıyla açıldıktan sonra 12 saniye orada kalsın, sonra çıksın
+        await asyncio.sleep(12)
+
+        # Userbot çıksın ama sesli sohbet açık kalsın
+        new_full = await userbot.invoke(GetFullChannel(channel=peer))
+        if hasattr(new_full.full_chat, "call") and new_full.full_chat.call:
+            await userbot.invoke(LeaveGroupCall(call=new_full.full_chat.call, source=0))
+
+        await userbot.send_message(chat_id, "Sesli sohbet aktif üyeler katılabilir")
+
+    except Exception as e:
+        try:
+            await userbot.send_message(chat_id, f"❌ Hata: {e}")
+        except:
+            pass
+        print(f"sesliac hata: {e}")
+
+
+async def seslireset(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Mevcut sesliyi tamamen kapat → 5 sn bekle → /sesliac gibi yeniden aç → 12 sn kal → Leave"""
+    if str(update.message.chat.id) != ALLOWED_GROUP_ID:
+        return
+    if not userbot or not userbot.is_connected:
+        await update.message.reply_text("❌ Userbot bağlı değil.")
+        return
+
+    chat_id = int(ALLOWED_GROUP_ID)
+
+    try:
+        await userbot.send_message(chat_id, "Zenithar uzaktan sesli sohbeti resetliyor…")
+        
+        peer = await userbot.resolve_peer(chat_id)
+        full = await userbot.invoke(GetFullChannel(channel=peer))
+        call_info = full.full_chat.call if hasattr(full.full_chat, "call") else None
+
+        # Varsa tamamen kapat
+        if call_info:
+            await userbot.invoke(DiscardGroupCall(call=call_info))
+            await asyncio.sleep(5)
+
+        # Yeniden aç (sesliac mantığı)
+        await userbot.invoke(CreateGroupCall(peer=peer, random_id=random.randint(100000, 999999)))
+        
+        # Başarıyla açıldıktan sonra 12 saniye orada kalsın, sonra çıksın
+        await asyncio.sleep(12)
+
+        # Userbot çıksın, sesli açık kalsın
+        new_full = await userbot.invoke(GetFullChannel(channel=peer))
+        if hasattr(new_full.full_chat, "call") and new_full.full_chat.call:
+            await userbot.invoke(LeaveGroupCall(call=new_full.full_chat.call, source=0))
+
+        await userbot.send_message(chat_id, "Sesli sohbet aktif üyeler katılabilir")
+
+    except Exception as e:
+        try:
+            await userbot.send_message(chat_id, f"❌ Hata: {e}")
+        except:
+            pass
+        print(f"seslireset hata: {e}")
+
+# ==================== ANA YAPI ====================
+def main():
+    init_default_filters()
+    
+    app = Application.builder().token(TELEGRAM_TOKEN).post_init(start_userbot).post_shutdown(stop_userbot).build()
+    
+    app.add_handler(MessageHandler(filters.Chat(chat_id=int(ALLOWED_GROUP_ID)), cache_message_author), group=-2)
+    app.add_handler(MessageHandler(filters.ALL, anti_spam_octopus), group=-1)
+    app.add_handler(MessageHandler(filters.ChatType.CHANNEL, channel_forwarder), group=-3)
+    app.add_handler(MessageHandler(filters.Chat(chat_id=int(ALLOWED_GROUP_ID)) & filters.TEXT & ~filters.COMMAND, filtre_dinleyici), group=3)
+    app.add_handler(MessageHandler(filters.Chat(chat_id=int(ALLOWED_GROUP_ID)) & filters.REPLY, kontrol_ihlal_kontrol), group=1)
+    app.add_handler(MessageHandler(filters.Chat(chat_id=int(ALLOWED_GROUP_ID)) & (filters.TEXT | filters.CAPTION) & ~filters.COMMAND, kontrol_mention_check), group=4)
+    app.add_handler(MessageReactionHandler(kontrol_reaction))
+    app.add_handler(MessageHandler(filters.Regex(r'(?i)^@all$'), tag_all), group=5)
+    app.add_handler(MessageHandler(filters.Chat(chat_id=int(ALLOWED_GROUP_ID)) & filters.REPLY, muhatap_olma_anket), group=2)
+    app.add_handler(MessageHandler(filters.ALL, zenith_dinleyici), group=6)
+    
+    # Tek PollAnswerHandler: hem muhatap hem duyuru poll'larını işler (önceki ayrı handler'lar birbirini eziyordu)
+    app.add_handler(PollAnswerHandler(combined_poll_answer))
+    
+    app.add_handler(CommandHandler("start", send_guide))
+    app.add_handler(CommandHandler("yardim", send_guide))
+    app.add_handler(CommandHandler("iptal", cancel_all))
+    app.add_handler(MessageHandler(filters.Regex(r'(?i)^/soru'), soru))
+    
     app.add_handler(CommandHandler("filtreekle", filtreekle))
     app.add_handler(CommandHandler("filtresil", filtresil))
     app.add_handler(CommandHandler("filtreliste", filtreliste))
@@ -1229,33 +1688,44 @@ def main():
     app.add_handler(CommandHandler("filtrekisisil", filtrekisisil))
     app.add_handler(CommandHandler("filtreyedekle", filtreyedekle))
     app.add_handler(CommandHandler("filtreyukle", filtreyukle))
-
+    
     app.add_handler(CommandHandler("kontrolet", kontrolet))
     app.add_handler(CommandHandler("kontrolliste", kontrolliste))
     app.add_handler(CommandHandler("kontrolsil", kontrolsil))
     app.add_handler(CommandHandler("kontrolyedekle", kontrolyedekle))
     app.add_handler(CommandHandler("kontrolyukle", kontrolyukle))
     
-    app.add_handler(CommandHandler("soru", soru))
+    app.add_handler(CommandHandler("reklamengelle", reklamengelle))
+    app.add_handler(CommandHandler("reklamliste", reklamliste))
+    app.add_handler(CommandHandler("reklamcikar", reklamcikar))
+    
+    app.add_handler(CommandHandler("duyuru", duyuru_start))
+    
+    conv_handler = ConversationHandler(
+        entry_points=[CommandHandler("hatirlat", hatirlat_start)],
+        states={
+            WAITING_FOR_TIME: [MessageHandler(filters.TEXT & ~filters.COMMAND, receive_time)],
+            WAITING_FOR_IMPORTANCE: [CallbackQueryHandler(receive_importance, pattern="^imp_")],
+        },
+        fallbacks=[CommandHandler("iptal", cancel_all)],
+        allow_reentry=True
+    )
+    app.add_handler(conv_handler)
+    app.add_handler(CallbackQueryHandler(button_handler, pattern="^read_"))
 
-    # 3. Anketler
-    app.add_handler(PollAnswerHandler(combined_poll_answer))
-
-    # 4. Tepkiler (Reaksiyonlar)
-    app.add_handler(MessageReactionHandler(kontrol_reaction))
-
-    # 5. Mesaj Dinleyicileri (Normal mesajlar üzerinden çalışan kontroller ve tetikleyiciler)
-    # Her birinin çalışabilmesi için farklı gruplara (veya aynı gruba fakat birbirini durdurmayacak şekilde) eklendiler
-    app.add_handler(MessageHandler(filters.ALL, cache_message_author), group=1)
-    app.add_handler(MessageHandler(filters.TEXT | filters.CAPTION, filtre_dinleyici), group=2)
-    app.add_handler(MessageHandler(filters.TEXT | filters.CAPTION, muhatap_olma_anket), group=3)
-    app.add_handler(MessageHandler(filters.REPLY, kontrol_ihlal_kontrol), group=4)
-    app.add_handler(MessageHandler(filters.TEXT | filters.CAPTION, kontrol_mention_check), group=5)
-    app.add_handler(MessageHandler(filters.ALL, zenith_dinleyici), group=6)
-
-    # Botu başlat
-    print("Bot çalışıyor...")
-    app.run_polling(drop_pending_updates=True)
+    app.add_handler(CommandHandler("gizhelp", gizhelp))
+    app.add_handler(CommandHandler("son", son_mesajlar))
+    app.add_handler(CommandHandler(["warn", "ban", "mute"], admin_group_actions))
+    
+    # Sesli sohbet
+    app.add_handler(CommandHandler("sesliac", sesliac))
+    app.add_handler(CommandHandler("seslireset", seslireset))
+    
+    if app.job_queue:
+        app.job_queue.run_repeating(post_random_rule, interval=155 * 60, first=60)
+    
+    print("Bot başlatılıyor...")
+    app.run_polling(allowed_updates=Update.ALL_TYPES)
 
 if __name__ == "__main__":
     main()
