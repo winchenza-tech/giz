@@ -6,6 +6,7 @@ import asyncio
 import json
 import random
 import io
+import html
 from collections import OrderedDict, deque
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
@@ -665,15 +666,32 @@ async def kontrolet(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(f"Hata: {e}")
 
 async def kontrolliste(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.message:
+        return
     data = load_kontrol_listesi()
-    if not data["pairs"]:
+    pairs = data.get("pairs", [])
+    if not pairs:
         await update.message.reply_text("Kontrol listesi şu an boş.")
         return
-    
-    text = "🚫 **Muhatap Olmama Listesi (ID Tabanlı)**\n\n"
-    for p in data["pairs"]:
-        text += f"ID: {p['pair_id']} | {p['user1']['name']} (ID:{p['user1']['id']}) ↔ {p['user2']['name']} (ID:{p['user2']['id']})\n"
-    await update.message.reply_text(text, parse_mode="Markdown")
+
+    lines = ["🚫 <b>Muhatap Olmama Listesi (ID Tabanlı)</b>\n"]
+    for p in pairs:
+        u1_name = html.escape(str(p.get("user1", {}).get("name", "Bilinmeyen")))
+        u1_id = html.escape(str(p.get("user1", {}).get("id", "?")))
+        u2_name = html.escape(str(p.get("user2", {}).get("name", "Bilinmeyen")))
+        u2_id = html.escape(str(p.get("user2", {}).get("id", "?")))
+        pid = p.get("pair_id", "?")
+        lines.append(f"ID: <code>{pid}</code> | {u1_name} (ID: <code>{u1_id}</code>) ↔ {u2_name} (ID: <code>{u2_id}</code>)")
+
+    chunk = ""
+    for line in lines:
+        if len(chunk) + len(line) + 1 > 4000:
+            await update.message.reply_text(chunk, parse_mode="HTML")
+            chunk = line + "\n"
+        else:
+            chunk += line + "\n"
+    if chunk:
+        await update.message.reply_text(chunk, parse_mode="HTML")
 
 async def kontrolsil(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if str(update.message.from_user.id) not in ALLOWED_KONTROL_USERS:
@@ -1673,7 +1691,7 @@ def main():
     app.add_handler(MessageHandler(filters.Chat(chat_id=int(ALLOWED_GROUP_ID)) & filters.REPLY, muhatap_olma_anket), group=2)
     app.add_handler(MessageHandler(filters.ALL, zenith_dinleyici), group=6)
     
-    # Tek PollAnswerHandler: hem muhatap hem duyuru poll'larını işler (önceki ayrı handler'lar birbirini eziyordu)
+    # Tek PollAnswerHandler: hem muhatap hem duyuru poll'larını işler
     app.add_handler(PollAnswerHandler(combined_poll_answer))
     
     app.add_handler(CommandHandler("start", send_guide))
