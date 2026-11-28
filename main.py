@@ -50,11 +50,16 @@ ALLOWED_KONTROL_USERS = ALLOWED_DUYURU_USERS
 
 DUYURU_GROUP_ID = "-1003297262036"
 ADMIN_LOG_GROUP_ID = "-5199865415"
+DAILY_REPORT_GROUP_ID = "-5199865415"
 
 RULES_SENT_FILE = "rules_sent.json"
 KONTROL_FILE = "kontrol_listesi.json"
 FILTRE_FILE = "filtreler.json"
 REKLAM_FILE = "reklam_listesi.json"
+DAILY_STATS_FILE = "gunluk_istatistik.json"
+
+TR_TZ = datetime.timezone(datetime.timedelta(hours=3))
+DAILY_STATS_CACHE = {}
 
 RECENT_MESSAGE_AUTHORS = OrderedDict()
 MAX_CACHE_SIZE = 2500
@@ -135,6 +140,10 @@ def init_default_filters():
     if updated:
         save_json(FILTRE_FILE, data)
 
+def init_daily_stats():
+    global DAILY_STATS_CACHE
+    DAILY_STATS_CACHE = load_json(DAILY_STATS_FILE, {})
+
 async def log_to_admin(context: ContextTypes.DEFAULT_TYPE, text: str):
     try:
         await context.bot.send_message(
@@ -197,6 +206,127 @@ async def trigger_userbot_warn(context: ContextTypes.DEFAULT_TYPE, chat_id, mess
                     f"🆔 Mesaj ID: <code>{message_id}</code>\n"
                     f"🔗 <a href='{msg_link}'>Mesaja Git</a>")
         await log_to_admin(context, log_text)
+
+# ==================== GÜNLÜK İSTATİSTİK & 00:01 RAPORU ====================
+async def daily_stats_tracker(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = update.message
+    if not msg or str(msg.chat.id) != str(ALLOWED_GROUP_ID).strip():
+        return
+
+    user = msg.from_user
+    if not user or user.is_bot:
+        return
+
+    has_content = any([
+        msg.text, msg.caption, msg.photo, msg.video, msg.voice,
+        msg.audio, msg.document, msg.sticker, msg.animation,
+        msg.video_note, msg.poll, msg.location, msg.contact, msg.dice
+    ])
+    if not has_content:
+        return
+
+    msg_dt = msg.date.astimezone(TR_TZ) if msg.date else datetime.datetime.now(TR_TZ)
+    day_key = msg_dt.strftime("%Y-%m-%d")
+
+    day_data = DAILY_STATS_CACHE.setdefault(day_key, {"total_messages": 0, "users": {}})
+    day_data["total_messages"] += 1
+
+    uid_str = str(user.id)
+    full_name = user.first_name or ""
+    if user.last_name:
+        full_name = f"{full_name} {user.last_name}".strip()
+    full_name = full_name.strip() or (f"@{user.username}" if user.username else f"Kullanıcı {uid_str}")
+
+    user_entry = day_data["users"].get(uid_str)
+    if user_entry:
+        user_entry["count"] += 1
+        user_entry["name"] = full_name
+        user_entry["username"] = user.username or ""
+    else:
+        day_data["users"][uid_str] = {
+            "name": full_name,
+            "username": user.username or "",
+            "count": 1
+        }
+
+    save_json(DAILY_STATS_FILE, DAILY_STATS_CACHE)
+
+async def send_daily_stats_report(context: ContextTypes.DEFAULT_TYPE):
+    now_tr = datetime.datetime.now(TR_TZ)
+    yesterday = now_tr - datetime.timedelta(days=1)
+    day_key = yesterday.strftime("%Y-%m-%d")
+    display_date = yesterday.strftime("%d.%m.%Y")
+
+    day_data = DAILY_STATS_CACHE.get(day_key, {"total_messages": 0, "users": {}})
+    total_messages = day_data.get("total_messages", 0)
+    users_dict = day_data.get("users", {})
+    active_users_count = len(users_dict)
+    avg_per_user = (total_messages / active_users_count) if active_users_count > 0 else 0.0
+
+    sorted_users = sorted(
+        users_dict.items(),
+        key=lambda item: item[1].get("count", 0),
+        reverse=True
+    )[:15]
+
+    rank_emojis = {1: "👑", 2: "🥈", 3: "🥉"}
+    total_fmt = f"{total_messages:,}".replace(",", ".")
+
+    lines = [
+        "📊 <b>GÜNLÜK GRUP AKTİVİTE RAPORU</b>",
+        f"📅 <b>Tarih:</b> {display_date}",
+        "━━━━━━━━━━━━━━━━━━━━━━",
+        "",
+        f"💬 <b>Toplam Mesaj Sayısı:</b> {total_fmt}",
+        "",
+        "🏆 <b>Günün En Aktif 15 Üyesi</b>",
+        ""
+    ]
+
+    if sorted_users:
+        for rank, (_, info) in enumerate(sorted_users, 1):
+            safe_name = html.escape(info.get("name", "Bilinmeyen"))
+            username = info.get("username", "")
+            uname_part = f" (@{html.escape(username)})" if username else ""
+            msg_count_fmt = f"{info.get('count', 0):,}".replace(",", ".")
+
+            if rank in rank_emojis:
+                prefix = f"{rank_emojis[rank]} <b>{rank}.</b>"
+            else:
+                prefix = f"▫️ <b>{rank}.</b>"
+
+            lines.append(f"{prefix} {safe_name}{uname_part} — <b>{msg_count_fmt}</b> mesaj")
+    else:
+        lines.append("<i>Bu gün içerisinde gruba mesaj gönderilmedi.</i>")
+
+    lines.extend([
+        "",
+        "━━━━━━━━━━━━━━━━━━━━━━",
+        "📈 <b>Genel Özet</b>",
+        f"👥 <b>Aktif Kullanıcı Sayısı:</b> {active_users_count} kişi",
+        f"📊 <b>Kişi Başı Ortalama Mesaj:</b> {avg_per_user:.2f} mesaj",
+        "━━━━━━━━━━━━━━━━━━━━━━",
+        "🕒 <i>Otomatik Günlük Rapor • 00:01 (TSİ)</i>"
+    ])
+
+    report_text = "\n".join(lines)
+
+    try:
+        await context.bot.send_message(
+            chat_id=int(DAILY_REPORT_GROUP_ID),
+            text=report_text,
+            parse_mode="HTML",
+            disable_web_page_preview=True
+        )
+    except Exception as e:
+        print(f"Günlük rapor gönderilemedi: {e}")
+
+    today_key = now_tr.strftime("%Y-%m-%d")
+    old_keys = [k for k in list(DAILY_STATS_CACHE.keys()) if k != today_key]
+    if old_keys:
+        for k in old_keys:
+            DAILY_STATS_CACHE.pop(k, None)
+        save_json(DAILY_STATS_FILE, DAILY_STATS_CACHE)
 
 # ==================== KURALLAR ====================
 RULES = [
@@ -1113,14 +1243,16 @@ async def filtreyukle(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # ==================== /SORU ====================
 async def soru(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.message.chat.type == "private" or str(update.message.chat.id) != ALLOWED_GROUP_ID:
+    if not update.message:
+        return
+    if update.message.chat.type == "private" or str(update.message.chat.id) != str(ALLOWED_GROUP_ID).strip():
         return
     
     text = update.message.text or update.message.caption or ""
-    question_text = re.sub(r'(?i)^/soru\s*', '', text).strip()
+    question_text = re.sub(r'(?i)^/soru(?:@\w+)?\s*', '', text).strip()
     
     if not question_text and update.message.reply_to_message:
-        question_text = update.message.reply_to_message.text or update.message.reply_to_message.caption or ""
+        question_text = (update.message.reply_to_message.text or update.message.reply_to_message.caption or "").strip()
     
     photo_obj = None
     if update.message.photo:
@@ -1130,15 +1262,23 @@ async def soru(update: Update, context: ContextTypes.DEFAULT_TYPE):
     
     image_data = None
     if photo_obj:
-        file = await context.bot.get_file(photo_obj.file_id)
-        image_bytes = await file.download_as_bytearray()
-        image_data = types.Part.from_bytes(data=image_bytes, mime_type='image/jpeg')
+        try:
+            file = await context.bot.get_file(photo_obj.file_id)
+            image_bytes = bytes(await file.download_as_bytearray())
+            image_data = types.Part.from_bytes(data=image_bytes, mime_type='image/jpeg')
+        except Exception as e:
+            print(f"/soru fotoğraf indirme hatası: {e}")
+            await update.message.reply_text("Fotoğrafı işleyemedim, tekrar dener misin?")
+            return
     
     if not question_text and not image_data:
-        await update.message.reply_photo(photo=SORU_IMAGE_URL, caption="Bir soru girsene.")
+        try:
+            await update.message.reply_photo(photo=SORU_IMAGE_URL, caption="Bir soru girsene.")
+        except Exception:
+            await update.message.reply_text("Bir soru girsene.")
         return
     
-    user_id = str(update.message.from_user.id)
+    user_id = str(update.message.from_user.id) if update.message.from_user else ""
     dynamic_instruction = "Kullanıcının sorusunu maksimum 75 kelime ile cevapla. Samimi ol, kalın yazmaya çalışma tüm yazılar aynı fontta olacak."
     if user_id == "8639720888":
         dynamic_instruction += " Kullanıcıya 'ablam' diye hitap et."
@@ -1146,31 +1286,49 @@ async def soru(update: Update, context: ContextTypes.DEFAULT_TYPE):
     status_msg = await update.message.reply_text("☕ Gizem düşünüyor...")
     
     try:
-        contents = [question_text] if question_text else []
+        contents = []
+        if question_text:
+            contents.append(question_text)
+        elif image_data:
+            contents.append("Bu görseli incele ve açıkla.")
         if image_data:
             contents.append(image_data)
         
-        response = await gemini_client.aio.models.generate_content(
+        response = await asyncio.to_thread(
+            gemini_client.models.generate_content,
             model=GEMINI_MODEL,
             contents=contents,
-            config=types.GenerateContentConfig(system_instruction=dynamic_instruction, temperature=0.7)
+            config=types.GenerateContentConfig(
+                system_instruction=dynamic_instruction,
+                temperature=0.7
+            )
         )
         
         try:
             await status_msg.delete()
-        except:
+        except Exception:
             pass
         
-        if response and response.text:
-            await update.message.reply_photo(photo=SORU_IMAGE_URL, caption=response.text)
+        answer_text = (response.text or "").strip() if response else ""
+        if answer_text:
+            if len(answer_text) <= 1024:
+                try:
+                    await update.message.reply_photo(photo=SORU_IMAGE_URL, caption=answer_text)
+                except Exception as photo_err:
+                    print(f"/soru fotoğraf gönderim hatası (metin olarak gönderiliyor): {photo_err}")
+                    await update.message.reply_text(answer_text)
+            else:
+                await update.message.reply_text(answer_text[:4096])
         else:
             await update.message.reply_text("Cevap bulamadım ya.")
     except Exception as e:
+        print(f"/soru Gemini hatası: {e}")
         try:
             await status_msg.delete()
-        except:
+        except Exception:
             pass
-        await update.message.reply_text("Hata.")
+        await log_to_admin(context, f"❌ <b>/soru Hatası:</b>\n<code>{html.escape(str(e))}</code>")
+        await update.message.reply_text("Şu an cevap veremiyorum, birazdan tekrar dene.")
 
 # ==================== DUYURU (GÜÇLENDİRİLMİŞ) ====================
 async def duyuru_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1677,6 +1835,7 @@ async def seslireset(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ==================== ANA YAPI ====================
 def main():
     init_default_filters()
+    init_daily_stats()
     
     app = Application.builder().token(TELEGRAM_TOKEN).post_init(start_userbot).post_shutdown(stop_userbot).build()
     
@@ -1690,6 +1849,7 @@ def main():
     app.add_handler(MessageHandler(filters.Regex(r'(?i)^@all$'), tag_all), group=5)
     app.add_handler(MessageHandler(filters.Chat(chat_id=int(ALLOWED_GROUP_ID)) & filters.REPLY, muhatap_olma_anket), group=2)
     app.add_handler(MessageHandler(filters.ALL, zenith_dinleyici), group=6)
+    app.add_handler(MessageHandler(filters.Chat(chat_id=int(ALLOWED_GROUP_ID)) & filters.UpdateType.MESSAGE, daily_stats_tracker), group=7)
     
     # Tek PollAnswerHandler: hem muhatap hem duyuru poll'larını işler
     app.add_handler(PollAnswerHandler(combined_poll_answer))
@@ -1697,7 +1857,13 @@ def main():
     app.add_handler(CommandHandler("start", send_guide))
     app.add_handler(CommandHandler("yardim", send_guide))
     app.add_handler(CommandHandler("iptal", cancel_all))
-    app.add_handler(MessageHandler(filters.Regex(r'(?i)^/soru'), soru))
+    app.add_handler(MessageHandler(
+        filters.UpdateType.MESSAGE & (
+            filters.Regex(r'(?i)^/soru(?:@\w+)?(?:\s|$)') |
+            filters.CaptionRegex(r'(?i)^/soru(?:@\w+)?(?:\s|$)')
+        ),
+        soru
+    ))
     
     app.add_handler(CommandHandler("filtreekle", filtreekle))
     app.add_handler(CommandHandler("filtresil", filtresil))
@@ -1741,6 +1907,11 @@ def main():
     
     if app.job_queue:
         app.job_queue.run_repeating(post_random_rule, interval=155 * 60, first=60)
+        app.job_queue.run_daily(
+            send_daily_stats_report,
+            time=datetime.time(hour=0, minute=1, second=0, tzinfo=TR_TZ),
+            name="daily_stats_report"
+        )
     
     print("Bot başlatılıyor...")
     app.run_polling(allowed_updates=Update.ALL_TYPES)
