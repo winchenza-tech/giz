@@ -228,8 +228,12 @@ async def daily_stats_tracker(update: Update, context: ContextTypes.DEFAULT_TYPE
     msg_dt = msg.date.astimezone(TR_TZ) if msg.date else datetime.datetime.now(TR_TZ)
     day_key = msg_dt.strftime("%Y-%m-%d")
 
-    day_data = DAILY_STATS_CACHE.setdefault(day_key, {"total_messages": 0, "users": {}})
+    day_data = DAILY_STATS_CACHE.setdefault(day_key, {"total_messages": 0, "users": {}, "hours": {}})
     day_data["total_messages"] += 1
+
+    hours_dict = day_data.setdefault("hours", {})
+    hour_key = f"{msg_dt.hour:02d}"
+    hours_dict[hour_key] = hours_dict.get(hour_key, 0) + 1
 
     uid_str = str(user.id)
     full_name = user.first_name or ""
@@ -257,11 +261,21 @@ async def send_daily_stats_report(context: ContextTypes.DEFAULT_TYPE):
     day_key = yesterday.strftime("%Y-%m-%d")
     display_date = yesterday.strftime("%d.%m.%Y")
 
-    day_data = DAILY_STATS_CACHE.get(day_key, {"total_messages": 0, "users": {}})
+    day_data = DAILY_STATS_CACHE.get(day_key, {"total_messages": 0, "users": {}, "hours": {}})
     total_messages = day_data.get("total_messages", 0)
     users_dict = day_data.get("users", {})
+    hours_dict = day_data.get("hours", {})
     active_users_count = len(users_dict)
     avg_per_user = (total_messages / active_users_count) if active_users_count > 0 else 0.0
+
+    if hours_dict:
+        peak_hour_key, peak_hour_count = max(hours_dict.items(), key=lambda item: item[1])
+        start_h = int(peak_hour_key)
+        end_h = (start_h + 1) % 24
+        peak_count_fmt = f"{peak_hour_count:,}".replace(",", ".")
+        peak_hour_str = f"{start_h:02d}:00 - {end_h:02d}:00 ({peak_count_fmt} mesaj)"
+    else:
+        peak_hour_str = "-"
 
     sorted_users = sorted(
         users_dict.items(),
@@ -295,7 +309,7 @@ async def send_daily_stats_report(context: ContextTypes.DEFAULT_TYPE):
             else:
                 prefix = f"▫️ <b>{rank}.</b>"
 
-            lines.append(f"{prefix} {safe_name}{uname_part} — <b>{msg_count_fmt}</b> mesaj")
+            lines.append(f"{prefix} {safe_name}{uname_part} — <b>{msg_count_fmt}</b>")
     else:
         lines.append("<i>Bu gün içerisinde gruba mesaj gönderilmedi.</i>")
 
@@ -305,6 +319,7 @@ async def send_daily_stats_report(context: ContextTypes.DEFAULT_TYPE):
         "📈 <b>Genel Özet</b>",
         f"👥 <b>Aktif Kullanıcı Sayısı:</b> {active_users_count} kişi",
         f"📊 <b>Kişi Başı Ortalama Mesaj:</b> {avg_per_user:.2f} mesaj",
+        f"⏰ <b>En Yoğun Saat:</b> {peak_hour_str}",
         "━━━━━━━━━━━━━━",
         "—ZenTech—"
     ])
@@ -338,6 +353,7 @@ async def send_weekly_stats_report(context: ContextTypes.DEFAULT_TYPE):
 
     total_messages = 0
     weekly_users = {}
+    weekly_hours = {}
 
     for i in range(6, -1, -1):
         d_key = (now_tr - datetime.timedelta(days=i)).strftime("%Y-%m-%d")
@@ -345,6 +361,8 @@ async def send_weekly_stats_report(context: ContextTypes.DEFAULT_TYPE):
         if not day_data:
             continue
         total_messages += day_data.get("total_messages", 0)
+        for h_key, h_count in day_data.get("hours", {}).items():
+            weekly_hours[h_key] = weekly_hours.get(h_key, 0) + h_count
         for uid_str, info in day_data.get("users", {}).items():
             if uid_str in weekly_users:
                 weekly_users[uid_str]["count"] += info.get("count", 0)
@@ -361,6 +379,15 @@ async def send_weekly_stats_report(context: ContextTypes.DEFAULT_TYPE):
 
     active_users_count = len(weekly_users)
     avg_per_user = (total_messages / active_users_count) if active_users_count > 0 else 0.0
+
+    if weekly_hours:
+        peak_hour_key, peak_hour_count = max(weekly_hours.items(), key=lambda item: item[1])
+        start_h = int(peak_hour_key)
+        end_h = (start_h + 1) % 24
+        peak_count_fmt = f"{peak_hour_count:,}".replace(",", ".")
+        peak_hour_str = f"{start_h:02d}:00 - {end_h:02d}:00 ({peak_count_fmt} mesaj)"
+    else:
+        peak_hour_str = "-"
 
     sorted_users = sorted(
         weekly_users.items(),
@@ -394,7 +421,7 @@ async def send_weekly_stats_report(context: ContextTypes.DEFAULT_TYPE):
             else:
                 prefix = f"▫️ <b>{rank}.</b>"
 
-            lines.append(f"{prefix} {safe_name}{uname_part} — <b>{msg_count_fmt}</b> mesaj")
+            lines.append(f"{prefix} {safe_name}{uname_part} — <b>{msg_count_fmt}</b>")
     else:
         lines.append("<i>Bu hafta içerisinde gruba mesaj gönderilmedi.</i>")
 
@@ -404,6 +431,7 @@ async def send_weekly_stats_report(context: ContextTypes.DEFAULT_TYPE):
         "📈 <b>Haftalık Özet</b>",
         f"👥 <b>Aktif Kullanıcı Sayısı:</b> {active_users_count} kişi",
         f"📊 <b>Kişi Başı Ortalama Mesaj:</b> {avg_per_user:.2f} mesaj",
+        f"⏰ <b>En Yoğun Saat:</b> {peak_hour_str}",
         "━━━━━━━━━━━━━━",
         "—ZenTech—"
     ])
