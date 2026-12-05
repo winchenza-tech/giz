@@ -39,7 +39,7 @@ RULE_IMAGE_URL = "https://i.ibb.co/r2s2dYhb/MG-0987.png"
 IMAGE_URL_KIZLARBAKINBI = "https://i.ibb.co/V0MdBHPy/MG-1001.jpg"
 IMAGE_URL_ADMIN = "https://i.ibb.co/pBKcW67K/MG-1014.jpg"
 
-GEMINI_MODEL = "gemini-2.5-flash"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
 gemini_client = genai.Client(api_key=GEMINI_API_KEY)
 
 WAITING_FOR_TIME = 1
@@ -50,7 +50,7 @@ ALLOWED_KONTROL_USERS = ALLOWED_DUYURU_USERS
 
 DUYURU_GROUP_ID = "-1003297262036"
 ADMIN_LOG_GROUP_ID = "-5199865415"
-DAILY_REPORT_GROUP_ID = "-5199865415"
+DAILY_REPORT_GROUP_ID = "-1004446419487"
 
 RULES_SENT_FILE = "rules_sent.json"
 KONTROL_FILE = "kontrol_listesi.json"
@@ -207,7 +207,7 @@ async def trigger_userbot_warn(context: ContextTypes.DEFAULT_TYPE, chat_id, mess
                     f"🔗 <a href='{msg_link}'>Mesaja Git</a>")
         await log_to_admin(context, log_text)
 
-# ==================== GÜNLÜK & HAFTALIK İSTATİSTİK RAPORU ====================
+# ==================== GÜNLÜK İSTATİSTİK RAPORU ====================
 async def daily_stats_tracker(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.message
     if not msg or str(msg.chat.id) != str(ALLOWED_GROUP_ID).strip():
@@ -342,111 +342,6 @@ async def send_daily_stats_report(context: ContextTypes.DEFAULT_TYPE):
         for k in old_keys:
             DAILY_STATS_CACHE.pop(k, None)
         save_json(DAILY_STATS_FILE, DAILY_STATS_CACHE)
-
-async def send_weekly_stats_report(context: ContextTypes.DEFAULT_TYPE):
-    now_tr = datetime.datetime.now(TR_TZ)
-    if now_tr.weekday() != 6:
-        return
-
-    week_start = now_tr - datetime.timedelta(days=6)
-    display_range = f"{week_start.strftime('%d.%m.%Y')} - {now_tr.strftime('%d.%m.%Y')}"
-
-    total_messages = 0
-    weekly_users = {}
-    weekly_hours = {}
-
-    for i in range(6, -1, -1):
-        d_key = (now_tr - datetime.timedelta(days=i)).strftime("%Y-%m-%d")
-        day_data = DAILY_STATS_CACHE.get(d_key)
-        if not day_data:
-            continue
-        total_messages += day_data.get("total_messages", 0)
-        for h_key, h_count in day_data.get("hours", {}).items():
-            weekly_hours[h_key] = weekly_hours.get(h_key, 0) + h_count
-        for uid_str, info in day_data.get("users", {}).items():
-            if uid_str in weekly_users:
-                weekly_users[uid_str]["count"] += info.get("count", 0)
-                if info.get("name"):
-                    weekly_users[uid_str]["name"] = info["name"]
-                if info.get("username"):
-                    weekly_users[uid_str]["username"] = info["username"]
-            else:
-                weekly_users[uid_str] = {
-                    "name": info.get("name", "Bilinmeyen"),
-                    "username": info.get("username", ""),
-                    "count": info.get("count", 0)
-                }
-
-    active_users_count = len(weekly_users)
-    avg_per_user = (total_messages / active_users_count) if active_users_count > 0 else 0.0
-
-    if weekly_hours:
-        peak_hour_key, peak_hour_count = max(weekly_hours.items(), key=lambda item: item[1])
-        start_h = int(peak_hour_key)
-        end_h = (start_h + 1) % 24
-        peak_count_fmt = f"{peak_hour_count:,}".replace(",", ".")
-        peak_hour_str = f"{start_h:02d}:00 - {end_h:02d}:00 ({peak_count_fmt} mesaj)"
-    else:
-        peak_hour_str = "-"
-
-    sorted_users = sorted(
-        weekly_users.items(),
-        key=lambda item: item[1].get("count", 0),
-        reverse=True
-    )[:15]
-
-    rank_emojis = {1: "👑", 2: "🥈", 3: "🥉"}
-    total_fmt = f"{total_messages:,}".replace(",", ".")
-
-    lines = [
-        "📊 <b>HAFTALIK GRUP AKTİVİTE RAPORU</b>",
-        f"📅 <b>Dönem:</b> {display_range}",
-        "━━━━━━━━━━━━━━",
-        "",
-        f"💬 <b>Toplam Mesaj Sayısı:</b> {total_fmt}",
-        "",
-        "🏆 <b>Haftanın En Aktif 15 Üyesi</b>",
-        ""
-    ]
-
-    if sorted_users:
-        for rank, (_, info) in enumerate(sorted_users, 1):
-            safe_name = html.escape(info.get("name", "Bilinmeyen"))
-            username = info.get("username", "")
-            uname_part = f" (@{html.escape(username)})" if username else ""
-            msg_count_fmt = f"{info.get('count', 0):,}".replace(",", ".")
-
-            if rank in rank_emojis:
-                prefix = f"{rank_emojis[rank]} <b>{rank}.</b>"
-            else:
-                prefix = f"▫️ <b>{rank}.</b>"
-
-            lines.append(f"{prefix} {safe_name}{uname_part} — <b>{msg_count_fmt}</b>")
-    else:
-        lines.append("<i>Bu hafta içerisinde gruba mesaj gönderilmedi.</i>")
-
-    lines.extend([
-        "",
-        "━━━━━━━━━━━━━━",
-        "📈 <b>Haftalık Özet</b>",
-        f"👥 <b>Aktif Kullanıcı Sayısı:</b> {active_users_count} kişi",
-        f"📊 <b>Kişi Başı Ortalama Mesaj:</b> {avg_per_user:.2f} mesaj",
-        f"⏰ <b>En Yoğun Saat:</b> {peak_hour_str}",
-        "━━━━━━━━━━━━━━",
-        "—ZenTech—"
-    ])
-
-    report_text = "\n".join(lines)
-
-    try:
-        await context.bot.send_message(
-            chat_id=int(DAILY_REPORT_GROUP_ID),
-            text=report_text,
-            parse_mode="HTML",
-            disable_web_page_preview=True
-        )
-    except Exception as e:
-        print(f"Haftalık rapor gönderilemedi: {e}")
 
 # ==================== KURALLAR ====================
 RULES = [
@@ -1414,22 +1309,41 @@ async def soru(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if image_data:
             contents.append(image_data)
         
-        response = await asyncio.to_thread(
-            gemini_client.models.generate_content,
-            model=GEMINI_MODEL,
-            contents=contents,
-            config=types.GenerateContentConfig(
-                system_instruction=dynamic_instruction,
-                temperature=0.7
-            )
-        )
+        last_error = None
+        response = None
+        for model_name in [GEMINI_MODEL, "gemini-2.5-flash-lite"]:
+            try:
+                response = await asyncio.to_thread(
+                    gemini_client.models.generate_content,
+                    model=model_name,
+                    contents=contents,
+                    config=types.GenerateContentConfig(
+                        system_instruction=dynamic_instruction
+                    )
+                )
+                break
+            except Exception as model_err:
+                last_error = model_err
+                print(f"/soru {model_name} hatası: {model_err}")
+
+        if response is None:
+            raise last_error or RuntimeError("Gemini yanıt döndürmedi.")
         
         try:
             await status_msg.delete()
         except Exception:
             pass
         
-        answer_text = (response.text or "").strip() if response else ""
+        answer_text = ""
+        try:
+            answer_text = (response.text or "").strip()
+        except Exception:
+            if getattr(response, "candidates", None):
+                parts = getattr(response.candidates[0].content, "parts", None) or []
+                answer_text = "\n".join(
+                    p.text for p in parts if getattr(p, "text", None)
+                ).strip()
+
         if answer_text:
             if len(answer_text) <= 1024:
                 try:
@@ -2029,13 +1943,8 @@ def main():
         app.job_queue.run_repeating(post_random_rule, interval=155 * 60, first=60)
         app.job_queue.run_daily(
             send_daily_stats_report,
-            time=datetime.time(hour=0, minute=1, second=0, tzinfo=TR_TZ),
+            time=datetime.time(hour=12, minute=1, second=0, tzinfo=TR_TZ),
             name="daily_stats_report"
-        )
-        app.job_queue.run_daily(
-            send_weekly_stats_report,
-            time=datetime.time(hour=23, minute=59, second=0, tzinfo=TR_TZ),
-            name="weekly_stats_report"
         )
     
     print("Bot başlatılıyor...")
