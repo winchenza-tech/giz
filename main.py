@@ -45,12 +45,14 @@ gemini_client = genai.Client(api_key=GEMINI_API_KEY)
 WAITING_FOR_TIME = 1
 WAITING_FOR_IMPORTANCE = 2
 
-ALLOWED_DUYURU_USERS = ["6781642262", "8639720888", "9083009890", "8242824985", "9144612842"]
+ALLOWED_DUYURU_USERS = ["6781642262", "8639720888", "9083009890", "8242824985", "9144612842", "1568435220"]
 ALLOWED_KONTROL_USERS = ALLOWED_DUYURU_USERS
 
 DUYURU_GROUP_ID = "-1003297262036"
 ADMIN_LOG_GROUP_ID = "-5199865415"
 DAILY_REPORT_GROUP_ID = "-1004446419487"
+SOURCE_CHANNEL_ID = "-1003613910089"
+TARGET_CHANNEL_ID = "-1005756115012"
 
 RULES_SENT_FILE = "rules_sent.json"
 KONTROL_FILE = "kontrol_listesi.json"
@@ -1863,11 +1865,157 @@ async def channel_forwarder(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not post:
         return
     chat_id_str = str(post.chat.id)
-    if "3613910089" in chat_id_str:
-        try:
-            await post.copy(chat_id=int(ADMIN_LOG_GROUP_ID))
-        except Exception as e:
-            print(f"Kanal mesajı iletilemedi: {e}")
+    if chat_id_str != str(SOURCE_CHANNEL_ID) and "3613910089" not in chat_id_str:
+        return
+
+    target_chat_id = int(TARGET_CHANNEL_ID)
+    try:
+        if post.text:
+            await context.bot.send_message(
+                chat_id=target_chat_id,
+                text=post.text,
+                entities=post.entities
+            )
+        elif post.photo:
+            try:
+                await context.bot.send_photo(
+                    chat_id=target_chat_id,
+                    photo=post.photo[-1].file_id,
+                    caption=post.caption,
+                    caption_entities=post.caption_entities
+                )
+            except Exception:
+                file = await context.bot.get_file(post.photo[-1].file_id)
+                data = io.BytesIO(await file.download_as_bytearray())
+                data.name = "photo.jpg"
+                await context.bot.send_photo(
+                    chat_id=target_chat_id,
+                    photo=data,
+                    caption=post.caption,
+                    caption_entities=post.caption_entities
+                )
+        elif post.video:
+            try:
+                await context.bot.send_video(
+                    chat_id=target_chat_id,
+                    video=post.video.file_id,
+                    caption=post.caption,
+                    caption_entities=post.caption_entities
+                )
+            except Exception:
+                file = await context.bot.get_file(post.video.file_id)
+                data = io.BytesIO(await file.download_as_bytearray())
+                data.name = post.video.file_name or "video.mp4"
+                await context.bot.send_video(
+                    chat_id=target_chat_id,
+                    video=data,
+                    caption=post.caption,
+                    caption_entities=post.caption_entities
+                )
+        elif post.animation:
+            try:
+                await context.bot.send_animation(
+                    chat_id=target_chat_id,
+                    animation=post.animation.file_id,
+                    caption=post.caption,
+                    caption_entities=post.caption_entities
+                )
+            except Exception:
+                file = await context.bot.get_file(post.animation.file_id)
+                data = io.BytesIO(await file.download_as_bytearray())
+                data.name = post.animation.file_name or "animation.mp4"
+                await context.bot.send_animation(
+                    chat_id=target_chat_id,
+                    animation=data,
+                    caption=post.caption,
+                    caption_entities=post.caption_entities
+                )
+        elif post.document:
+            try:
+                await context.bot.send_document(
+                    chat_id=target_chat_id,
+                    document=post.document.file_id,
+                    caption=post.caption,
+                    caption_entities=post.caption_entities
+                )
+            except Exception:
+                file = await context.bot.get_file(post.document.file_id)
+                data = io.BytesIO(await file.download_as_bytearray())
+                data.name = post.document.file_name or "document"
+                await context.bot.send_document(
+                    chat_id=target_chat_id,
+                    document=data,
+                    caption=post.caption,
+                    caption_entities=post.caption_entities
+                )
+        elif post.audio:
+            try:
+                await context.bot.send_audio(
+                    chat_id=target_chat_id,
+                    audio=post.audio.file_id,
+                    caption=post.caption,
+                    caption_entities=post.caption_entities
+                )
+            except Exception:
+                file = await context.bot.get_file(post.audio.file_id)
+                data = io.BytesIO(await file.download_as_bytearray())
+                data.name = post.audio.file_name or "audio.mp3"
+                await context.bot.send_audio(
+                    chat_id=target_chat_id,
+                    audio=data,
+                    caption=post.caption,
+                    caption_entities=post.caption_entities
+                )
+        elif post.voice:
+            try:
+                await context.bot.send_voice(
+                    chat_id=target_chat_id,
+                    voice=post.voice.file_id,
+                    caption=post.caption,
+                    caption_entities=post.caption_entities
+                )
+            except Exception:
+                file = await context.bot.get_file(post.voice.file_id)
+                data = io.BytesIO(await file.download_as_bytearray())
+                data.name = "voice.ogg"
+                await context.bot.send_voice(
+                    chat_id=target_chat_id,
+                    voice=data,
+                    caption=post.caption,
+                    caption_entities=post.caption_entities
+                )
+        elif post.video_note:
+            try:
+                await context.bot.send_video_note(
+                    chat_id=target_chat_id,
+                    video_note=post.video_note.file_id
+                )
+            except Exception:
+                file = await context.bot.get_file(post.video_note.file_id)
+                data = io.BytesIO(await file.download_as_bytearray())
+                data.name = "video_note.mp4"
+                await context.bot.send_video_note(
+                    chat_id=target_chat_id,
+                    video_note=data
+                )
+        elif post.sticker:
+            await context.bot.send_sticker(
+                chat_id=target_chat_id,
+                sticker=post.sticker.file_id
+            )
+        elif post.poll:
+            await context.bot.send_poll(
+                chat_id=target_chat_id,
+                question=post.poll.question,
+                options=[opt.text for opt in post.poll.options],
+                is_anonymous=post.poll.is_anonymous,
+                type=post.poll.type,
+                allows_multiple_answers=post.poll.allows_multiple_answers
+            )
+        else:
+            await post.copy(chat_id=target_chat_id)
+    except Exception as e:
+        print(f"Kanal mesajı gönderilemedi: {e}")
 
 # ==================== SESLİ SOHBET (DOĞRU MANTIK) ====================
 async def sesliac(update: Update, context: ContextTypes.DEFAULT_TYPE):
